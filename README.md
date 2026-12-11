@@ -243,6 +243,23 @@ const run = await arc.agent('How many employees does Stripe have?', {
 
 `followUp(prompt, opts)` answers after everything asked and found in the conversation before it, and may read again, free, any page the conversation read; its options are its own, as `agent()` takes them. Only the conversation's latest message can be followed, once it has finished: `MeshArcError` 409 `conflict` otherwise, or past 30 messages. `dataConnections` names up to two of the workspace's data-provider connections (People Data Labs for company data, Financial Modeling Prep for financial data): the agent looks things up on your own key, MeshArc charges no credits, and each record found is one of `run.sources` as `{ url, title, provider }`. The agent reads pages signed out and signs in, page by page, where a page needs the account, with the workspace's saved login for that page's site; `logins` says which it may use (every one by default, `'none'`, or a list of ids), and `loginId` is the older form of a list of one. `proposals: true` lets the agent propose things to watch, which wait in `arc.proposals`.
 
+### Telling people when it is done
+
+```ts
+const { channels } = await arc.notifyChannels();      // { channels: [...], default: [...] }
+const slack = channels.find(c => c.name === 'Team Slack')!.id;
+
+const run = await arc.agent("Tell me if Acme's Pro plan drops below $40", {
+  urls: ['https://acme.test/pricing'],
+  notify: [
+    { channel: 'inapp', on: 'every' },   // everyone's bell, when it is answered
+    { channel: slack, on: 'agent' },     // Slack, only if the agent finds it
+  ],
+});
+```
+
+`notify` names who hears when a run is answered, stopped at its budget or failed: a list of `{ channel, on }`, the channel ids from `arc.notifyChannels()` — the built-in `inapp` (every member's bell) and `email` (members, as each one's run-email setting says), and the workspace's Slack, Discord, Teams, Google Chat and webhook channels, added under Settings → Notifications. `on` is `every`, `change` (a change, or a failure), `failure`, or `agent`: a channel set to `agent` hears only what the agent sends itself when what you asked it to watch for happens. Left out on a run, no one is told. `followUp()` and `agentBatches.start()` take it too (a table tells once every row has ended), and so do `monitors.create()`, `monitors.update()`, `projects.create()` and `projects.update(id, { notify })` — where, left out, a new one takes the workspace's default, and `[]` tells no one.
+
 ## Monitors: a search or a question, asked again on a schedule
 
 A monitor keeps a web search or an agent request and runs it hourly, daily or weekly; each run is compared with the last one that answered, and a webhook hears when something changed. Monitors need a key that can write; an agent monitor also needs a deployment that runs agents.

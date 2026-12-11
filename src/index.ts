@@ -10,7 +10,7 @@
  * https://mesharc.dev/docs/api applies to every return value.
  */
 
-export const VERSION = '0.7.3';
+export const VERSION = '0.7.4';
 
 const DEFAULT_BASE = 'https://api.mesharc.dev';
 const DEFAULT_TIMEOUT_MS = 150_000;
@@ -464,6 +464,16 @@ export class MeshArc {
   }
 
   /**
+   * Where notifications can go: the built-in `inapp` (every member's bell) and `email`
+   * (members, as each one's run-email setting says), the workspace's saved channels
+   * (Slack, Discord, Teams, Google Chat, webhooks) and your own; and `default`, what a
+   * new project, monitor or table run notifies. Use the ids in a `notify` list.
+   */
+  notifyChannels(): Promise<NotifyChannelList> {
+    return this.call<NotifyChannelList>('GET', '/notify/channels');
+  }
+
+  /**
    * The workspace's agent conversations, the latest message first, each
    * `{ id, title, messages, status, lastRunId, creditsUsed, ... }`; `q` keeps
    * those whose first question holds it. A table's rows are not listed.
@@ -901,6 +911,39 @@ export interface AgentOptions {
   dataConnections?: string[];
   /** It may propose things to watch, which wait in `arc.proposals` for a member to approve. */
   proposals?: boolean;
+  /**
+   * Who hears when it is answered (or stopped at its budget, or failed), by channel id
+   * from `notifyChannels()`. A channel `on: 'agent'` hears only what the agent sends
+   * itself when what you asked it to watch for happens. Left out, no one is told.
+   */
+  notify?: NotifyEntry[];
+}
+
+/** When a channel hears: every run, a change (or a failure), a failure, or only what the agent sends. */
+export type NotifyOn = 'every' | 'change' | 'failure' | 'agent';
+
+/** One channel of a `notify` setting: a channel id from `notifyChannels()`, or 'inapp' / 'email'. */
+export interface NotifyEntry {
+  channel: string;
+  on: NotifyOn;
+}
+
+/** A place notifications go. */
+export interface NotifyChannel extends Json {
+  id: string;
+  /** inapp and email are built in; chat (Slack, Discord, Teams, Google Chat) and webhook are saved. */
+  kind: string;
+  name: string;
+  /** Yours alone: only you see and attach it. */
+  personal: boolean;
+  builtIn: boolean;
+  status: string;
+}
+
+/** `notifyChannels()`: the channels you may attach, and the workspace's default. */
+export interface NotifyChannelList extends Json {
+  channels: NotifyChannel[];
+  default: NotifyEntry[];
 }
 
 /** What `estimate` is told about the work; the API's own names. */
@@ -917,7 +960,7 @@ export interface EstimateOptions {
 function agentBody(prompt: string, opts: AgentOptions): Json {
   const body: Json = { prompt };
   for (const k of ['urls', 'schema', 'maxCredits', 'maxSteps', 'allowedDomains', 'webhook', 'connectionId', 'logins', 'loginId',
-    'dataConnections', 'proposals'] as const) {
+    'dataConnections', 'proposals', 'notify'] as const) {
     if (opts[k] !== undefined) body[k] = opts[k];
   }
   if (opts.apiTimeoutS !== undefined && opts.apiTimeoutS > 0) body.timeout = Math.min(opts.apiTimeoutS, 120);
@@ -1138,6 +1181,11 @@ export interface CreateMonitorOptions {
   destination?: string;
   /** A news monitor's: `{ connectionId, only }`, each run's new results scored by that LLM connection. */
   sentiment?: false | { connectionId: string; only?: ('positive' | 'neutral' | 'negative')[] };
+  /**
+   * Who hears each run, by channel id from `notifyChannels()`: `every` run, `change`, `failure`,
+   * or (an agent monitor's) `agent`. Left out, the workspace's default; it replaces `alerts`.
+   */
+  notify?: NotifyEntry[];
 }
 
 /** What `monitors.update` changes; what is left out stays as it is. */
@@ -1161,6 +1209,8 @@ export interface MonitorUpdate {
   destination?: string;
   /** Replaced whole; `{}` or false for none. */
   sentiment?: false | Json;
+  /** Replaced whole; `[]` tells no one. */
+  notify?: NotifyEntry[];
 }
 
 /** A table for `agentBatches.preview` / `start`: the API's own names. */
@@ -1186,6 +1236,8 @@ export interface AgentBatchRequest {
   logins?: 'auto' | 'none' | string[];
   loginId?: string;
   dataConnections?: string[];
+  /** Who hears once every row has ended (as `agent()` takes it); a row tells no one. */
+  notify?: NotifyEntry[];
 }
 
 /** One run of a monitor: the search or agent run it made, and what changed since the last one that answered. */
@@ -1292,10 +1344,13 @@ export class Projects {
     return this.client.call<Json[]>('GET', '/projects');
   }
 
-  create(seed: string, opts: { name?: string; schedule?: string; retention?: string; config?: Config } = {}): Promise<Json> {
+  /** A crawl project. `notify` names who hears its scheduled runs; left out, the workspace's default. */
+  create(seed: string, opts: { name?: string; schedule?: string; retention?: string; config?: Config;
+    notify?: NotifyEntry[] } = {}): Promise<Json> {
     const body: Json = { seed, schedule: opts.schedule ?? 'manual', retention: opts.retention ?? '90d' };
     if (opts.name) body.name = opts.name;
     if (opts.config) body.config = opts.config;
+    if (opts.notify !== undefined) body.notify = opts.notify;
     return this.client.call('POST', '/projects', body);
   }
 
@@ -1372,7 +1427,7 @@ export class Monitors {
     opts: CreateMonitorOptions = {}): Promise<Monitor> {
     const body: Json = { kind, request, schedule };
     for (const k of ['name', 'webhook', 'baselineId', 'budget', 'alerts', 'addToProject', 'rows', 'destination',
-      'sentiment'] as const) {
+      'sentiment', 'notify'] as const) {
       if (opts[k] !== undefined) body[k] = opts[k];
     }
     return this.client.call<Monitor>('POST', '/monitors', body, undefined, opts.idempotencyKey);
